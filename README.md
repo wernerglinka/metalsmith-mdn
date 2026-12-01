@@ -212,6 +212,6 @@ This project maintains high statement and line coverage for the source code. Cov
 [metalsmith-url]: https://metalsmith.io
 [license-badge]: https://img.shields.io/github/license/wernerglinka/metalsmith-mdn
 [license-url]: LICENSE
-[coverage-badge]: https://img.shields.io/badge/test%20coverage-100%25-brightgreen
+[coverage-badge]: https://img.shields.io/badge/test%20coverage-94%25-brightgreen
 [coverage-url]: #test-coverage
 [modules-badge]: https://img.shields.io/badge/module-ESM-blue
