@@ -19,7 +19,7 @@ If you are new to the concept of **section components**, you can read more about
 
 - Process Nunjucks templates within Markdown content
 - Support for custom Nunjucks filters
-- **ESM-only**, requires Node >= 22. CommonJS consumers can `require()` it via Node 22's `require(esm)` support.
+- **ESM-only**, requires Node >= 22. CommonJS projects on Node 22.12 or newer can still load it; the plugin is the `default` property of the loaded module.
 - **High Performance Parallel Processing:**
   - Processes multiple files simultaneously
   - Renders multiple MDN tags concurrently within each file
@@ -33,7 +33,7 @@ If you are new to the concept of **section components**, you can read more about
 npm install metalsmith-mdn
 ```
 
-This package is ESM-only and requires Node >= 22. CommonJS projects on Node 22 can still consume it with `require('metalsmith-mdn')` thanks to Node's `require(esm)` support.
+This package is ESM-only and requires Node >= 22. CommonJS projects on Node 22.12 or newer can still load it, because Node can load ES modules from CommonJS there; the plugin is the `default` property of the loaded module.
 
 ## Usage
 
