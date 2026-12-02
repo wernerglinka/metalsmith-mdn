@@ -18,14 +18,10 @@ If you are new to the concept of **section components**, you can read more about
 ## Features
 
 - Process Nunjucks templates within Markdown content
-- Support for custom Nunjucks filters
+- Optional custom Nunjucks filters
 - **ESM-only**, requires Node >= 22. CommonJS projects on Node 22.12 or newer can still load it; the plugin is the `default` property of the loaded module.
-- **High Performance Parallel Processing:**
-  - Processes multiple files simultaneously
-  - Renders multiple MDN tags concurrently within each file
-  - Non-blocking template rendering for optimal performance
-- 100% test coverage with comprehensive test suite
-- Detailed error messaging for easier debugging
+- Files, and the tags within a file, are rendered concurrently
+- Errors name the component, its template and the file
 
 ## Installation
 
@@ -60,8 +56,33 @@ Metalsmith(import.meta.dirname)
 
 | Option          | Default               | Description                                                                             |
 | --------------- | --------------------- | --------------------------------------------------------------------------------------- |
-| `templatesDir`  | `layouts`             | The directory where your Nunjucks templates are stored, relative to the Metalsmith root |
-| `customFilters` | `nunjucks-filters.js` | The filename of a custom Nunjucks filter file, located in the Metalsmith root directory |
+| `templatesDir`  | `layouts`             | The directory where your Nunjucks templates are stored, relative to the Metalsmith root. An absolute path is used as it is |
+| `customFilters` | `nunjucks-filters.js` | An ES module with custom Nunjucks filters, relative to the Metalsmith root. Set it to `false` to load none |
+
+The filters file is optional as long as you keep the default name: without a `nunjucks-filters.js`
+in the Metalsmith root the plugin runs with the built-in Nunjucks filters only. A file you name
+yourself must exist, or the build fails. Every named export that is a function becomes a filter of
+the same name. A default export is ignored.
+
+```js
+// nunjucks-filters.js
+export const spaceToDash = (string) => string.replace(/\s+/g, '-');
+export const thisYear = () => new Date().getFullYear();
+```
+
+### How a marker is processed
+
+A marker has the form `{#mdn "componentName" #}`; the whitespace around the name is optional. The
+name must be a key in the frontmatter of the same file, and that object must have a `layout`
+property naming a template inside `templatesDir`. The template is rendered with the object as
+`params`, with autoescaping on. Leading and trailing whitespace is removed from every line of the
+result, so that Markdown does not read indented HTML as a code block, and the result replaces every
+occurrence of the marker.
+
+- A marker whose name is not in the frontmatter stays in the output unchanged. The only notice is a
+  warning in the debug log.
+- A component without a `layout`, a template that does not exist and an error inside a template
+  all fail the build, with a message that names the component and the file.
 
 ### Examples
 
@@ -106,7 +127,7 @@ In addition to page related props, the `mySectionComponent` tag is used to inclu
 ```nunjucks
 {% from "../partials/text.njk" import text %}
 
-<section class="section-intro>
+<section class="section-intro">
   <div class="content">
     {% set info = params %}
     {{ text(info.text) }}
@@ -151,7 +172,7 @@ In addition to page related props, the `mySectionComponent` tag is used to inclu
   vestibulum at eros.
 </p>
 
-<section class="section-intro  ">
+<section class="section-intro">
   <div class="content">
     <h2>Important Information</h2>
     <div>

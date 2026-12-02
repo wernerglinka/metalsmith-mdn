@@ -13,8 +13,8 @@ Nunjucks component and replaces the marker with the resulting HTML. It must
 run immediately before the Markdown plugin.
 
 ESM-only Metalsmith plugin, published directly from `src/` (no build step),
-targeting Node.js 22+. CommonJS consumers can still `require()` it via
-Node 22's stable `require(esm)` support.
+targeting Node.js 22+. CommonJS consumers on Node 22.12 or newer can still
+load it; the plugin arrives as the `default` property.
 
 The only runtime dependency is `nunjucks`. `marked` is a devDependency used
 only by test fixtures (as a custom Nunjucks filter), not by `src/`.
@@ -139,7 +139,8 @@ default to reading.
 ├── test/
 │   ├── index.test.js         # node:test against src/ directly
 │   └── fixtures/             # Sample sites (each with its own src/)
-├── layouts/                  # Nunjucks templates used by the fixtures
+├── layouts/                  # Nunjucks templates used by the fixtures (the tests pass this
+│                             # directory as an absolute templatesDir)
 ├── docs/
 │   └── THEORY.md             # Architecture + invariants
 └── .github/

@@ -23,14 +23,23 @@ the component's `layout` and its props. Processing is three phases:
 
 1. **Extract.** For each file, scan the contents for markers and resolve each
    marker's `componentName` against the file's frontmatter. A marker whose
-   component is not found in frontmatter is logged via `metalsmith.debug` and
+   component is not found in frontmatter is logged via `debug.warn` and
    skipped rather than treated as an error, because a missing component is an
-   authoring mistake local to one page, not a build-breaking condition.
+   authoring mistake local to one page, not a build-breaking condition. The
+   marker then stays in the output. A component that exists but has no
+   `layout` is an error that names the component and the file. The frontmatter
+   is only read; nothing is written back into it.
 2. **Render.** Each resolved component is rendered with Nunjucks using its
-   `layout` template and its props as the context. Rendering is wrapped in a
-   Promise so that independent renders do not block one another.
-3. **Replace.** Each marker string is replaced in the file contents with its
-   rendered output, and the contents buffer is rewritten.
+   `layout` template. The context is `{ params: props }`, so a template reads
+   its props as `params.title`. Rendering is wrapped in a Promise so that
+   independent renders do not block one another. Each build creates its own
+   Nunjucks `Environment` on `templatesDir`, resolved against the Metalsmith
+   directory, so two instances of the plugin never share configuration.
+3. **Replace.** Every occurrence of each marker string is replaced in the file
+   contents with its rendered output, and the contents buffer is rewritten.
+   The output is inserted through a replacement function, because a
+   replacement string would interpret `$&`, `$1` and `$$` in the rendered
+   HTML.
 
 ## Why it runs before the Markdown plugin
 
@@ -55,14 +64,21 @@ concurrent completion cannot cross-contaminate replacements.
 
 - **Marker uniqueness.** Replacement is by literal string match on the marker
   text. Two distinct components must produce two distinct marker strings; the
-  `componentName` provides that uniqueness.
+  `componentName` provides that uniqueness. The same marker text may occur
+  several times; it is rendered once and replaced everywhere. The same
+  component written with different spacing is a different marker string and
+  is rendered separately, to the same output.
 - **Errors propagate.** A Nunjucks render failure (for example, a `layout`
   pointing at a template that does not exist) rejects and is routed to
   `done(err)` so the build fails loudly rather than emitting a page with an
-  unexpanded marker. The same is true for a missing custom-filters module.
+  unexpanded marker. The error names the component, its template and the
+  file, and carries the Nunjucks error as its `cause`.
 - **Custom filters are user code.** The `customFilters` file is imported from
-  the Metalsmith working directory and its exports are registered as Nunjucks
-  filters. It is loaded once per run.
+  the Metalsmith directory and its named function exports are registered as
+  Nunjucks filters. A default export is not registered: it would replace
+  Nunjucks' built-in `default` filter. The default file name is optional and
+  is skipped when absent; a file the user named must exist. It is loaded once
+  per run.
 - **No option mutation across runs.** Options are normalized into a fresh
   object per invocation via `{ ...defaults, ...options }`; the plugin never
   mutates the caller's options object.
