@@ -1,14 +1,14 @@
-import path from 'path';
+import { existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import nunjucks from 'nunjucks';
 
 /**
  * @typedef Options
- * @property {String} templatesDir - Directory containing nunjucks templates
- * @property {String} customFilters - Path to custom nunjucks filters file
+ * @property {String} templatesDir - Directory containing nunjucks templates, relative to the Metalsmith directory
+ * @property {String} customFilters - Path to custom nunjucks filters file, relative to the Metalsmith directory
  */
 
-const MARKER_START = '{#mdn';
-const MARKER_END = '#}';
+const MARKER_PATTERN = /\{#mdn\s*"(.+?)"\s*#\}/g;
 
 /** @type {Options} */
 const defaults = {
@@ -28,64 +28,58 @@ const normalizeOptions = (options) => {
 /**
  * Extract MDN tags from file content
  * @param {object} fileObj - Metalsmith file object
+ * @param {string} filename - The file's path, for messages
  * @param {Function} debugFn - Debug function from metalsmith
- * @returns {Array} Array of MDN tag objects
+ * @returns {Array<{marker: string, name: string, props: object}>} One entry per distinct marker
  * @description
- *     Extracts all MDN tags from the file content to construct the mdnTagsArray.
- *     Get the name of the MDN component and find the component properties in the
- *     files frontmatter. Push the component properties to mdnTagsArray and when done
- *     return mdnTagsArray.
+ *     Finds every MDN marker in the file content and looks up the component
+ *     properties of the same name in the file's frontmatter. The frontmatter
+ *     is not modified. A marker that occurs several times is listed once; all
+ *     of its occurrences are replaced later.
  */
-function getMDNTags(fileObj, debugFn) {
+function getMDNTags(fileObj, filename, debugFn) {
   const mdnTagsArray = [];
 
   // Guard against files whose contents are missing or not a Buffer
-  if (!Buffer.isBuffer(fileObj.contents)) {
+  if (!fileObj || !Buffer.isBuffer(fileObj.contents)) {
     return mdnTagsArray;
   }
 
-  const str = fileObj.contents.toString();
+  const seen = new Set();
 
-  // scan for MDN tags in the file content
-  const mdnTags = str.match(/\{#mdn\s*".+?"\s*#\}/g);
-
-  // if the file content contains any MDN tags construct mdnTagsArray
-  if (mdnTags?.length) {
-    for (const marker of mdnTags) {
-      // extract the name of the MDN component
-      const componentName = marker.replaceAll(' ', '').replace(`${MARKER_START}"`, '').replace(`"${MARKER_END}`, '');
-
-      // find the component properties in the files metadata
-      // `fileObj` should have a property that matches `componentName`
-      if (fileObj?.[componentName]) {
-        // add the marker to the MDNTags array
-        fileObj[componentName].marker = marker;
-
-        // push the component properties to mdnTagsArray
-        mdnTagsArray.push(fileObj[componentName]);
-      } else {
-        // Warning about missing component
-        debugFn?.(`Component named ${componentName} could not be found`);
-      }
+  for (const [marker, name] of fileObj.contents.toString().matchAll(MARKER_PATTERN)) {
+    if (seen.has(marker)) {
+      continue;
     }
+    seen.add(marker);
+
+    const props = Object.hasOwn(fileObj, name) ? fileObj[name] : undefined;
+
+    if (!props || typeof props !== 'object') {
+      debugFn.warn('Component named %s could not be found in %s; the marker is left in place', name, filename);
+      continue;
+    }
+
+    if (typeof props.layout !== 'string' || props.layout === '') {
+      throw new Error(`metalsmith-mdn: component "${name}" in ${filename} has no "layout" property`);
+    }
+
+    mdnTagsArray.push({ marker, name, props });
   }
+
   return mdnTagsArray;
 }
 
 /**
  * Render a nunjucks template
+ * @param {object} env - Nunjucks environment
  * @param {string} template - Template name
  * @param {object} context - Template context
  * @returns {Promise<string>} Rendered template
- * @description
- *  Non-blocking rendering: Nunjucks template rendering is wrapped in Promises,
- *  allowing the plugin to continue processing other tags while waiting for templates
- *  to render.
- *  This is a helper function to avoid the callback function.
  */
-const renderTemplate = (template, context) => {
+const renderTemplate = (env, template, context) => {
   return new Promise((resolve, reject) => {
-    nunjucks.render(template, context, (err, result) => {
+    env.render(template, context, (err, result) => {
       if (err) {
         reject(err);
       } else {
@@ -96,23 +90,54 @@ const renderTemplate = (template, context) => {
 };
 
 /**
- * Process a single MDN component
- * @param {object} mdnTagObject - MDN tag configuration
- * @param {Function} debugFn - Debug function from metalsmith
- * @returns {Promise<string>} Rendered component
+ * Load the custom filters module and register its function exports
+ * @param {object} env - Nunjucks environment
+ * @param {object} metalsmith - Metalsmith instance
+ * @param {Options} options - Normalized options
+ * @param {boolean} explicit - Whether the user set customFilters
+ * @param {Function} debug - Debug function from metalsmith
+ * @returns {Promise<void>}
  * @description
- * Wrapper for the renderTemplate function. This function returns a promise that
- * resolves to the result of the renderTemplate function.
+ *  The default file is optional: a project without nunjucks-filters.js just
+ *  has no custom filters. A file the user named must exist. Only named
+ *  function exports become filters; a default export is ignored, because
+ *  registering it would replace Nunjucks' built-in "default" filter.
  */
-const resolveMDNComponent = async (mdnTagObject, debugFn) => {
-  try {
-    return await renderTemplate(mdnTagObject.layout, { params: mdnTagObject });
-  } catch (err) {
-    // Log error using debug function if available
-    debugFn?.(`Error rendering component ${mdnTagObject.layout}: ${err.message}`);
-    throw err;
+const loadCustomFilters = async (env, metalsmith, options, explicit, debug) => {
+  if (!options.customFilters) {
+    return;
   }
+
+  const filtersPath = metalsmith.path(options.customFilters);
+
+  if (!existsSync(filtersPath)) {
+    if (explicit) {
+      throw new Error(`metalsmith-mdn: custom filters file not found: ${filtersPath}`);
+    }
+    debug('No custom filters file at %s', filtersPath);
+    return;
+  }
+
+  const customFilters = await import(pathToFileURL(filtersPath).href);
+  Object.entries(customFilters).forEach(([name, filter]) => {
+    if (name !== 'default' && typeof filter === 'function') {
+      env.addFilter(name, filter);
+    }
+  });
 };
+
+/**
+ * Collapse the whitespace of a rendered component so that Markdown does not
+ * read indented HTML as a code block
+ * @param {string} rendered - Rendered template
+ * @returns {string} Cleaned replacement
+ */
+const cleanRendered = (rendered) =>
+  rendered
+    .trim()
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^\s+/gm, '')
+    .replace(/\s+$/gm, '');
 
 /**
  * Process MDN components in Markdown files using Nunjucks templates.
@@ -124,6 +149,7 @@ const resolveMDNComponent = async (mdnTagObject, debugFn) => {
  * @returns {import('metalsmith').Plugin}
  */
 function MDN(options) {
+  const explicitFilters = Boolean(options && Object.hasOwn(options, 'customFilters'));
   options = normalizeOptions(options);
 
   return async function MDN(files, metalsmith, done) {
@@ -131,49 +157,34 @@ function MDN(options) {
     debug('Running with options: %O', options);
 
     try {
-      // Configure nunjucks environment
-      const env = nunjucks.configure(options.templatesDir, { autoescape: true });
-
-      // Add custom filters
-      const customFilters = await import(path.join(metalsmith.directory(), options.customFilters));
-      Object.entries(customFilters).forEach(([name, filter]) => {
-        env.addFilter(name, filter);
+      // Each build gets its own environment, so two instances with different
+      // template directories do not overwrite each other's configuration.
+      const env = new nunjucks.Environment(new nunjucks.FileSystemLoader(metalsmith.path(options.templatesDir)), {
+        autoescape: true
       });
 
-      const debugFn = metalsmith.debug('metalsmith-mdn');
+      await loadCustomFilters(env, metalsmith, options, explicitFilters, debug);
 
       // Collect all files and their MDN tags
       const filesToProcess = Object.entries(files)
-        .map(([filename, file]) => {
-          const MDNTags = getMDNTags(file, debugFn);
-          return MDNTags.length ? { filename, MDNTags } : null;
-        })
-        .filter(Boolean);
+        .map(([filename, file]) => ({ filename, MDNTags: getMDNTags(file, filename, debug) }))
+        .filter(({ MDNTags }) => MDNTags.length > 0);
 
-      /**
-       * Parallel file processing: All files containing MDN tags are processed concurrently using
-       * Promise.all(). E.g., multiple Markdown files with MDN tags, are all processed at the same
-       * time rather than sequentially.
-       */
+      // Render every tag of every file. Rendering is asynchronous, so the
+      // files and the tags within a file are resolved concurrently.
       const processedFiles = await Promise.all(
         filesToProcess.map(async ({ filename, MDNTags }) => {
-          // Process all MDN tags for this file in parallel
           const resolvedTags = await Promise.all(
-            MDNTags.map(async (mdnTagObject) => {
-              /**
-               * Parallel tag resolution: Within each file, all MDN tags are resolved concurrently.
-               * E.g., If a single Markdown file contains multiple MDN tags (like {#mdn "component1"#}
-               * and {#mdn "component2"#}), they're rendered simultaneously.
-               */
-              const replacementString = await resolveMDNComponent(mdnTagObject, debugFn);
-              return {
-                marker: mdnTagObject.marker,
-                replacement: replacementString
-                  .trim()
-                  .replace(/\n{3,}/g, '\n\n')
-                  .replace(/^\s+/gm, '')
-                  .replace(/\s+$/gm, '')
-              };
+            MDNTags.map(async ({ marker, name, props }) => {
+              try {
+                const rendered = await renderTemplate(env, props.layout, { params: props });
+                return { marker, replacement: cleanRendered(rendered) };
+              } catch (err) {
+                throw new Error(
+                  `metalsmith-mdn: rendering component "${name}" (${props.layout}) in ${filename} failed: ${err.message}`,
+                  { cause: err }
+                );
+              }
             })
           );
 
@@ -181,11 +192,15 @@ function MDN(options) {
         })
       );
 
-      // Update all file contents
+      // Update all file contents. The replacement is passed as a function so
+      // that "$" sequences in the rendered HTML are inserted literally, and
+      // every occurrence of a marker is replaced.
       processedFiles.forEach(({ filename, resolvedTags }) => {
-        resolvedTags.forEach(({ marker, replacement }) => {
-          files[filename].contents = Buffer.from(files[filename].contents.toString().replace(marker, replacement));
-        });
+        const contents = resolvedTags.reduce(
+          (text, { marker, replacement }) => text.replaceAll(marker, () => replacement),
+          files[filename].contents.toString()
+        );
+        files[filename].contents = Buffer.from(contents);
       });
 
       done();

@@ -10,6 +10,10 @@ import plugin from '../src/index.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const { name } = JSON.parse(readFileSync(resolve(__dirname, '../package.json'), 'utf-8'));
 
+// The templates live in the repository root; templatesDir is resolved against
+// the Metalsmith directory, so the fixtures get the absolute path.
+const layoutsDir = resolve(__dirname, '../layouts');
+
 function fixture(p) {
   return resolve(__dirname, 'fixtures', p);
 }
@@ -101,7 +105,7 @@ describe('metalsmith-mdn', () => {
 
   it('should not crash the metalsmith build when using default options', (_t, done) => {
     Metalsmith(fixture('default'))
-      .use(plugin())
+      .use(plugin({ templatesDir: layoutsDir }))
       .build((err) => {
         if (err) {
           done(err);
@@ -116,7 +120,7 @@ describe('metalsmith-mdn', () => {
     Metalsmith(fixture('insertNunjucks'))
       .use(
         plugin({
-          templatesDir: 'layouts',
+          templatesDir: layoutsDir,
           customFilters: 'nunjucks-filters.js'
         })
       )
@@ -134,7 +138,7 @@ describe('metalsmith-mdn', () => {
     Metalsmith(fixture('multipleMarkers'))
       .use(
         plugin({
-          templatesDir: 'layouts',
+          templatesDir: layoutsDir,
           customFilters: 'nunjucks-filters.js'
         })
       )
@@ -159,7 +163,7 @@ describe('metalsmith-mdn', () => {
     Metalsmith(fixture('customFilters'))
       .use(
         plugin({
-          templatesDir: 'layouts',
+          templatesDir: layoutsDir,
           customFilters: 'nunjucks-filters.js'
         })
       )
@@ -218,7 +222,7 @@ describe('metalsmith-mdn', () => {
       })
       .use(
         plugin({
-          templatesDir: 'layouts',
+          templatesDir: layoutsDir,
           customFilters: 'nunjucks-filters.js'
         })
       )
@@ -288,7 +292,7 @@ describe('metalsmith-mdn', () => {
 
     ms.use(
       plugin({
-        templatesDir: 'layouts',
+        templatesDir: layoutsDir,
         customFilters: 'nunjucks-filters.js'
       })
     ).build((err) => {
@@ -345,7 +349,7 @@ describe('metalsmith-mdn', () => {
       })
       .use(
         plugin({
-          templatesDir: 'layouts',
+          templatesDir: layoutsDir,
           customFilters: 'nunjucks-filters.js'
         })
       );
@@ -370,17 +374,14 @@ describe('metalsmith-mdn', () => {
     Metalsmith(fixture('multipleMarkers'))
       .use(
         plugin({
-          templatesDir: 'layouts',
+          templatesDir: layoutsDir,
           customFilters: 'non-existent-filters.js'
         })
       )
       .build((err) => {
         try {
           assert(err !== null, 'Should have thrown an error');
-          assert(
-            err.code === 'ERR_MODULE_NOT_FOUND' || err.message.includes('Cannot find module'),
-            'Error should be about module not found'
-          );
+          assert.match(err.message, /custom filters file not found: .*non-existent-filters\.js/);
           done();
         } catch (error) {
           done(error);
